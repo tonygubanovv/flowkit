@@ -5463,6 +5463,7 @@ export const UI = {
     columnScroller: {
       flex: 1,
       overflowY: 'auto',
+      position: 'relative',
       display: 'flex',
       flexDirection: 'column',
       gap: 12,

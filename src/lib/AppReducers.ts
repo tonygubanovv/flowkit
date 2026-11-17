@@ -172,6 +172,7 @@ export const reorderTaskInData = (
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
 
   const targetIndex = columnTasks.findIndex((task) => task.id === targetId);
+  if (targetIndex < 0) return current;
   const insertIndex = side === 'top' ? targetIndex : targetIndex + 1;
   const columns = getProjectColumns(current.projects, dragTask.projectId);
   const completed = getCompletedStateForColumnMove(dragTask, targetColumnId, columns);
@@ -200,14 +201,19 @@ export const reorderTaskInData = (
 
   const nextDragTaskWithHistory = appendTaskHistory(nextDragTask, reorderEvents);
 
-  columnTasks.splice(insertIndex, 0, nextDragTaskWithHistory);
-  columnTasks.forEach((task, index) => {
-    task.order = index;
-  });
+  const reorderedColumnTasks = [...columnTasks];
+  reorderedColumnTasks.splice(insertIndex, 0, nextDragTaskWithHistory);
+  const orderById = new Map<ID, number>();
+  reorderedColumnTasks.forEach((task, index) => orderById.set(task.id, index));
 
   return {
     ...current,
-    tasks: [...otherTasks.filter((task) => task.columnId !== targetColumnId), ...columnTasks],
+    tasks: current.tasks.map((task) => {
+      const order = orderById.get(task.id);
+      if (order === undefined) return task;
+      if (task.id === dragId) return { ...nextDragTaskWithHistory, order };
+      return task.order === order ? task : { ...task, order };
+    }),
   };
 };
 

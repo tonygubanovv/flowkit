@@ -154,9 +154,14 @@ export function KanbanView({
 
   const [draggedId, setDraggedId] = useState<ID | null>(null);
   const [draggedCardHeight, setDraggedCardHeight] = useState(84);
-  const [dropTarget, setDropTarget] = useState<{ id: ID; side: 'top' | 'bottom' } | null>(null);
+  const [dropIndex, setDropIndex] = useState<number | null>(null);
   const [dropCol, setDropCol] = useState<ID | null>(null);
   const dragSourceRef = useRef<{ id: ID; timer: number } | null>(null);
+  const scrollersRef = useRef<Map<ID, HTMLDivElement>>(new Map());
+  const dragModelsRef = useRef<Map<ID, { ids: ID[]; mids: number[] }>>(new Map());
+  const dragMetaRef = useRef<{ sourceCol: ID; originIndex: number; originTop: number } | null>(null);
+  const dropStateRef = useRef<{ col: ID; index: number } | null>(null);
+  const lastDragYRef = useRef(0);
 
   const setColumnScrollerRef = (node: HTMLDivElement | null) => {
     if (!node || animatedScrollersRef.current.has(node)) return;
@@ -185,14 +190,71 @@ export function KanbanView({
     stopDragAutoScroll();
   }, []);
 
+  useLayoutEffect(() => {
+    if (!draggedId) return;
+
+    const models = new Map<ID, { ids: ID[]; mids: number[] }>();
+    scrollersRef.current.forEach((scroller, colId) => {
+      const ids: ID[] = [];
+      const mids: number[] = [];
+      scroller.querySelectorAll<HTMLElement>('[data-task-id]').forEach((node) => {
+        if (node.dataset.taskId === draggedId) return;
+        ids.push(node.dataset.taskId as ID);
+        mids.push(node.offsetTop + node.offsetHeight / 2);
+      });
+      models.set(colId, { ids, mids });
+    });
+    dragModelsRef.current = models;
+
+    const sourceCol = tasks.find((task) => task.id === draggedId)?.columnId;
+    if (!sourceCol) return;
+
+    let originIndex = 0;
+    const sourceScroller = scrollersRef.current.get(sourceCol);
+    if (sourceScroller) {
+      const nodes = sourceScroller.querySelectorAll<HTMLElement>('[data-task-id]');
+      for (let i = 0; i < nodes.length; i += 1) {
+        if (nodes[i].dataset.taskId === draggedId) break;
+        originIndex += 1;
+      }
+    }
+
+    const originTop = dragMetaRef.current?.originTop ?? 0;
+    dragMetaRef.current = { sourceCol, originIndex, originTop };
+    applyDropIndex(sourceCol, originIndex);
+  }, [draggedId]);
+
   const finishDrag = () => {
     window.clearTimeout(dragSourceRef.current?.timer);
     dragSourceRef.current = null;
+    dragModelsRef.current = new Map();
+    dragMetaRef.current = null;
+    dropStateRef.current = null;
     stopDragAutoScroll();
     setDraggedId(null);
     setDraggedCardHeight(84);
-    setDropTarget(null);
+    setDropIndex(null);
     setDropCol(null);
+  };
+
+  const applyDropIndex = (colId: ID, index: number) => {
+    dropStateRef.current = { col: colId, index };
+    setDropCol((current) => (current === colId ? current : colId));
+    setDropIndex((current) => (current === index ? current : index));
+  };
+
+  // Середины карточек снимаются один раз в компактной раскладке (без перетаскиваемой
+  // карточки и без скелетона) и дальше не меняются: показ плейсхолдера не сдвигает
+  // границы решения, поэтому цель не прыгает туда-сюда под курсором.
+  const computeDropIndex = (colId: ID, clientY: number): number | null => {
+    const scroller = scrollersRef.current.get(colId);
+    const model = dragModelsRef.current.get(colId);
+    if (!scroller || !model) return null;
+
+    const contentY = clientY - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    let index = 0;
+    while (index < model.mids.length && model.mids[index] < contentY) index += 1;
+    return index;
   };
 
   const runDragAutoScroll = () => {
@@ -204,6 +266,15 @@ export function KanbanView({
     }
 
     state.scroller.scrollTop += state.speed;
+
+    const drop = dropStateRef.current;
+    if (drop) {
+      const index = computeDropIndex(drop.col, lastDragYRef.current);
+      if (index !== null && index !== drop.index) {
+        applyDropIndex(drop.col, index);
+      }
+    }
+
     state.frame = requestAnimationFrame(runDragAutoScroll);
   };
 
@@ -376,12 +447,6 @@ export function KanbanView({
         .skeleton-anim {
           animation: skeletonPop 0.12s ease-out forwards;
         }
-
-        .task-drag-hidden {
-          position: absolute;
-          opacity: 0;
-          pointer-events: none;
-        }
       `}</style>
 
       {columns.map((col) => {
@@ -396,6 +461,14 @@ export function KanbanView({
           });
 
         const isColActive = dropCol === col.id;
+        const showSkeleton = Boolean(draggedId) && isColActive && dropIndex !== null;
+        const dragOrderIndex = new Map<ID, number>();
+        if (draggedId) {
+          let index = 0;
+          for (const task of colTasks) {
+            if (task.id !== draggedId) dragOrderIndex.set(task.id, index++);
+          }
+        }
 
         return (
           <div
@@ -404,21 +477,32 @@ export function KanbanView({
             onDragOver={(event) => {
               if (!dragSourceRef.current) return;
               event.preventDefault();
+              event.dataTransfer.dropEffect = 'move';
               updateDragAutoScroll(event);
-              if (dropTarget !== null || dropCol !== col.id) {
-                setDropTarget(null);
-                setDropCol(col.id);
-              }
             }}
             onDrop={(event) => {
               const dragId = dragSourceRef.current?.id;
               if (!dragId) return;
               event.preventDefault();
-              playTaskDropSound();
 
-              if (dropCol === col.id && dropTarget) {
-                onReorder(dragId, dropTarget.id, dropTarget.side, col.id);
+              const drop = dropStateRef.current;
+              const model = dragModelsRef.current.get(col.id);
+              const meta = dragMetaRef.current;
+
+              if (drop && drop.col === col.id && model) {
+                const isNoop = meta && meta.sourceCol === col.id && drop.index === meta.originIndex;
+                if (!isNoop) {
+                  playTaskDropSound();
+                  if (model.ids.length === 0) {
+                    onMoveToCol(dragId, col.id);
+                  } else if (drop.index >= model.ids.length) {
+                    onReorder(dragId, model.ids[model.ids.length - 1], 'bottom', col.id);
+                  } else {
+                    onReorder(dragId, model.ids[drop.index], 'top', col.id);
+                  }
+                }
               } else {
+                playTaskDropSound();
                 onMoveToCol(dragId, col.id);
               }
 
@@ -447,124 +531,107 @@ export function KanbanView({
 
             <div
               data-kanban-scroller="true"
-              ref={setColumnScrollerRef}
+              ref={(node) => {
+                if (node) scrollersRef.current.set(col.id, node);
+                else scrollersRef.current.delete(col.id);
+                setColumnScrollerRef(node);
+              }}
               style={UI.kanban.columnScroller}
               onWheel={(event) => {
                 if (!draggedId) return;
                 event.currentTarget.scrollTop += event.deltaY;
               }}
+              onDragOver={(event) => {
+                if (!dragSourceRef.current) return;
+                event.preventDefault();
+                event.stopPropagation();
+                event.dataTransfer.dropEffect = 'move';
+                lastDragYRef.current = event.clientY;
+                updateDragAutoScroll(event);
+                const index = computeDropIndex(col.id, event.clientY);
+                if (index !== null) applyDropIndex(col.id, index);
+              }}
             >
               {colTasks.map((task) => {
                 const isDraggedCard = draggedId === task.id;
-                const isTarget = isColActive && dropTarget?.id === task.id;
+                const compactIndex = dragOrderIndex.get(task.id);
+                const wrapperStyle = isDraggedCard
+                  ? {
+                      position: 'absolute' as const,
+                      top: dragMetaRef.current?.originTop ?? 0,
+                      left: 8,
+                      right: 8,
+                      opacity: 0,
+                      pointerEvents: 'none' as const,
+                    }
+                  : showSkeleton && compactIndex !== undefined
+                    ? { order: compactIndex + (compactIndex >= (dropIndex as number) ? 1 : 0) }
+                    : undefined;
 
                 return (
-                  <React.Fragment key={task.id}>
-                    {isTarget && dropTarget.side === 'top' && (
-                      <div
-                        className="skeleton-anim"
-                        style={UI.compose(UI.kanban.skeleton, {
-                          height: draggedCardHeight,
-                          minHeight: draggedCardHeight,
-                        })}
-                        onDragOver={(event) => {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          updateDragAutoScroll(event);
-                        }}
-                      />
-                    )}
-
-                    <div
-                      className={isDraggedCard ? 'task-drag-hidden' : ''}
-                      draggable
-                      onDragStart={(event) => {
-                        event.dataTransfer.effectAllowed = 'move';
-                        event.dataTransfer.setData('text/plain', task.id);
-                        playTaskDragStartSound();
-                        setDraggedCardHeight(Math.max(72, Math.round(event.currentTarget.getBoundingClientRect().height)));
-                        // Keep the source mounted and let the browser capture its drag image first.
-                        const timer = window.setTimeout(() => {
-                          setDraggedId(task.id);
-                        }, 0);
-                        dragSourceRef.current = { id: task.id, timer };
-                        setDropCol(col.id);
-                        setDropTarget(null);
-                      }}
-                      onDragEnd={finishDrag}
-                      onDragOver={(event) => {
-                        if (!dragSourceRef.current || dragSourceRef.current.id === task.id) return;
+                  <div
+                    key={task.id}
+                    data-task-id={task.id}
+                    style={wrapperStyle}
+                    draggable
+                    onDragStart={(event) => {
+                      event.dataTransfer.effectAllowed = 'move';
+                      event.dataTransfer.setData('text/plain', task.id);
+                      playTaskDragStartSound();
+                      setDraggedCardHeight(Math.max(72, Math.round(event.currentTarget.getBoundingClientRect().height)));
+                      dragMetaRef.current = { sourceCol: col.id, originIndex: 0, originTop: event.currentTarget.offsetTop };
+                      // Keep the source mounted and let the browser capture its drag image first.
+                      const timer = window.setTimeout(() => {
+                        setDraggedId(task.id);
+                      }, 0);
+                      dragSourceRef.current = { id: task.id, timer };
+                      setDropCol(col.id);
+                      setDropIndex(null);
+                    }}
+                    onDragEnd={finishDrag}
+                  >
+                    <TaskCard
+                      task={task}
+                      categories={categories}
+                      projects={projects}
+                      showProject={showProject}
+                      isDragged={isDraggedCard}
+                      isSelected={ctxMenu?.task.id === task.id}
+                      onClick={() => onTaskClick(task)}
+                      onContextMenu={(event) => {
                         event.preventDefault();
                         event.stopPropagation();
-                        updateDragAutoScroll(event);
-
-                        const rect = event.currentTarget.getBoundingClientRect();
-                        const side = event.clientY < rect.top + rect.height / 2 ? 'top' : 'bottom';
-
-                        if (dropCol !== col.id || dropTarget?.id !== task.id || dropTarget?.side !== side) {
-                          setDropTarget({ id: task.id, side });
-                          setDropCol(col.id);
-                        }
+                        setCtxMenu({
+                          x: event.clientX,
+                          y: event.clientY,
+                          anchorX: event.clientX,
+                          anchorY: event.clientY,
+                          measured: false,
+                          origin: 'left top',
+                          task,
+                        });
                       }}
-                    >
-                      <TaskCard
-                        task={task}
-                        categories={categories}
-                        projects={projects}
-                        showProject={showProject}
-                        isDragged={isDraggedCard}
-                        isSelected={ctxMenu?.task.id === task.id}
-                        onClick={() => onTaskClick(task)}
-                        onContextMenu={(event) => {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          setCtxMenu({
-                            x: event.clientX,
-                            y: event.clientY,
-                            anchorX: event.clientX,
-                            anchorY: event.clientY,
-                            measured: false,
-                            origin: 'left top',
-                            task,
-                          });
-                        }}
-                      />
-                    </div>
-
-                    {isTarget && dropTarget.side === 'bottom' && (
-                      <div
-                        className="skeleton-anim"
-                        style={UI.compose(UI.kanban.skeleton, {
-                          height: draggedCardHeight,
-                          minHeight: draggedCardHeight,
-                        })}
-                        onDragOver={(event) => {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          updateDragAutoScroll(event);
-                        }}
-                      />
-                    )}
-                  </React.Fragment>
+                    />
+                  </div>
                 );
               })}
 
-              {isColActive && !dropTarget && (
-                <div
-                  className="skeleton-anim"
-                  style={UI.compose(UI.kanban.skeleton, {
-                    height: draggedCardHeight,
-                    minHeight: draggedCardHeight,
-                  })}
-                  onDragOver={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    updateDragAutoScroll(event);
-                  }}
-                />
-              )}
+              <div
+                className="skeleton-anim"
+                style={UI.compose(UI.kanban.skeleton, {
+                  height: draggedCardHeight,
+                  minHeight: draggedCardHeight,
+                  display: showSkeleton ? 'block' : 'none',
+                  order: dropIndex ?? 0,
+                })}
+              />
 
-              <div style={UI.kanban.dropFiller} />
+              <div
+                style={UI.compose(
+                  UI.kanban.dropFiller,
+                  showSkeleton ? { order: colTasks.length + 1 } : undefined,
+                )}
+              />
             </div>
           </div>
         );
