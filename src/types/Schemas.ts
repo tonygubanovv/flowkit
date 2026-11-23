@@ -39,10 +39,19 @@ export interface MindMap {
   objects?: MindMapObject[];
 }
 
+export interface CommentFile {
+  id: ID;
+  name: string;
+  mime: string;
+  size: number;
+  dataUrl: string;
+}
+
 export interface Comment {
   id: ID;
   text: string;
   createdAt: string;
+  files?: CommentFile[];
 }
 
 export interface ChecklistItem {

@@ -22,12 +22,14 @@ import {
   TaskRewriteSuggestionDraft,
   TaskSuggestionDraft,
 } from '../../lib/AiTaskSuggestions';
-import { Task, Project, Category, Comment, Note, Column, Hotkeys, ID, Profile, TaskHistoryEvent, ChecklistItem, AppData, TaskLinkType } from '../../types/Schemas';
+import { Task, Project, Category, Comment, CommentFile, Note, Column, Hotkeys, ID, Profile, TaskHistoryEvent, ChecklistItem, AppData, TaskLinkType } from '../../types/Schemas';
 import { getTaskLinkLabel, TASK_LINK_OPTIONS } from '../../lib/TaskLinks';
 import { Btn, Icon, ColorPick, Toggle, CatBadge, Check, DateBadge } from '../ui/UiExports';
 import { RichEditor } from '../RichEditor';
 import { CustomDropdown, DateDropdown, fontFamily, innerDesk, innerMob, modalHoverBg, modalInnerBg, noteInnerDesk, wrapDesk, wrapMob } from './Shared';
 import { isCommentBlank, sanitizeCommentHtml } from './commentHtml';
+import { CommentFileChips } from './CommentFiles';
+import { COMMENT_FILE_ACCEPT, commentFilesBytes, isCommentFileType, readCommentFile } from '../../data/CommentFiles';
 interface TaskModalProps {
   task: Task;
   isNew: boolean;
@@ -121,14 +123,33 @@ const textToHtml = (value: string) =>
 
 function CommentEditor({
   content,
+  files,
+  error,
   onChange,
+  onAttach,
+  onRemoveFile,
   onSubmit,
 }: {
   content: string;
+  files: CommentFile[];
+  error: string;
   onChange: (html: string) => void;
+  onAttach: (files: File[]) => void;
+  onRemoveFile: (id: ID) => void;
   onSubmit: () => void;
 }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const attachRef = useRef(onAttach);
+
+  useEffect(() => {
+    attachRef.current = onAttach;
+  }, [onAttach]);
+
+  const attachDocs = (picked: File[]) => {
+    const docs = picked.filter(isCommentFileType);
+    if (docs.length) attachRef.current(docs);
+    return docs.length > 0;
+  };
 
   const handleImageUpload = (file: File, editorInstance: Editor) => {
     if (!file.type.startsWith('image/')) return;
@@ -198,6 +219,12 @@ function CommentEditor({
           }
         }
 
+        const pastedFiles = Array.from(event.clipboardData?.files || []);
+        if (pastedFiles.length && attachDocs(pastedFiles)) {
+          event.preventDefault();
+          return true;
+        }
+
         const rawText = event.clipboardData?.getData('text/plain');
         const html = event.clipboardData?.getData('text/html');
 
@@ -247,11 +274,18 @@ function CommentEditor({
       handleDrop: (_view, event) => {
         const files = Array.from(event.dataTransfer?.files || []);
         const image = files.find((file) => file.type.startsWith('image/'));
-        if (!image || !editor) return false;
+        if (image && editor) {
+          event.preventDefault();
+          handleImageUpload(image, editor);
+          return true;
+        }
 
-        event.preventDefault();
-        handleImageUpload(image, editor);
-        return true;
+        if (files.length && attachDocs(files)) {
+          event.preventDefault();
+          return true;
+        }
+
+        return false;
       },
     },
   });
@@ -263,8 +297,9 @@ function CommentEditor({
   }, [content, editor]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file && editor) handleImageUpload(file, editor);
+    const picked = Array.from(e.target.files || []);
+    if (editor) picked.filter((file) => file.type.startsWith('image/')).forEach((file) => handleImageUpload(file, editor));
+    attachDocs(picked);
     e.target.value = '';
   };
 
@@ -273,7 +308,8 @@ function CommentEditor({
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/*"
+        accept={`image/*,${COMMENT_FILE_ACCEPT}`}
+        multiple
         onChange={handleFileChange}
         style={UI.layout.hidden}
       />
@@ -363,14 +399,16 @@ function CommentEditor({
         }
       `}</style>
       <EditorContent editor={editor} />
+      <CommentFileChips files={files} onRemove={onRemoveFile} />
+      {error && <div style={UI.modal.commentFileError}>{error}</div>}
       <button
         type="button"
         onClick={() => fileInputRef.current?.click()}
         className="fk-hover-subtle"
-        title="Прикрепить скрин"
+        title="Прикрепить файл или скрин"
         style={UI.modal.commentAttachButton}
       >
-        <Icon name="image" size={14} />
+        <Icon name="file" size={14} />
       </button>
     </div>
   );
@@ -395,6 +433,8 @@ export function TaskModal({
   const [task, setTask] = useState<Task>({ ...init, priority: normalizeTaskPriority(init.priority) });
   const [isExiting, setIsExiting] = useState(false);
   const [newComment, setNewComment] = useState('');
+  const [pendingFiles, setPendingFiles] = useState<CommentFile[]>([]);
+  const [attachError, setAttachError] = useState('');
   const [showConfirmClose, setShowConfirmClose] = useState(false);
   const [ignoredDateStr, setIgnoredDateStr] = useState<string | null>(null);
   const [activePopover, setActivePopover] = useState<null | 'date' | 'project' | 'category' | 'priority' | 'status' | 'ai'>(null);
@@ -629,20 +669,45 @@ export function TaskModal({
   };
 
   const handleSafeClose = () => {
-    const isChanged = JSON.stringify(task) !== JSON.stringify(init) || !isCommentBlank(newComment);
+    const isChanged = JSON.stringify(task) !== JSON.stringify(init) || !isCommentBlank(newComment) || pendingFiles.length > 0;
     if (isChanged && !showConfirmClose) setShowConfirmClose(true);
     else finishWithMotion(onClose);
   };
 
+  const attachFiles = async (picked: File[]) => {
+    const usedBySavedComments = commentFilesBytes((task.comments || []).flatMap((comment) => comment.files || []));
+    const loaded: CommentFile[] = [];
+    const failures: string[] = [];
+
+    for (const file of picked) {
+      try {
+        loaded.push(await readCommentFile(file, usedBySavedComments + commentFilesBytes(pendingFiles) + commentFilesBytes(loaded)));
+      } catch (error) {
+        failures.push(error instanceof Error ? error.message : 'Не удалось прочитать файл.');
+      }
+    }
+
+    if (loaded.length) setPendingFiles((prev) => [...prev, ...loaded]);
+    if (failures.length) setAttachError(failures[0]);
+  };
+
+  const removePendingFile = (id: ID) => {
+    setPendingFiles((prev) => prev.filter((file) => file.id !== id));
+    setAttachError('');
+  };
+
   const handleAddComment = () => {
-    if (isCommentBlank(newComment)) return;
+    if (isCommentBlank(newComment) && !pendingFiles.length) return;
     const comment: Comment = {
       id: genId(),
       text: typographize(newComment.trim()),
-      createdAt: new Date().toISOString()
+      createdAt: new Date().toISOString(),
+      ...(pendingFiles.length ? { files: pendingFiles } : {}),
     };
     set('comments', [...(task.comments || []), comment]);
     setNewComment('');
+    setPendingFiles([]);
+    setAttachError('');
   };
 
   const checklistItems = task.checklists || [];
@@ -2011,6 +2076,7 @@ export function TaskModal({
                             </button>
                           )}
                         </div>
+                        <CommentFileChips files={c.files} />
                       </div>
                     </div>
                   );
@@ -2019,11 +2085,19 @@ export function TaskModal({
             )}
 
             <div style={UI.modal.inlineForm()}>
-              <CommentEditor content={newComment} onChange={setNewComment} onSubmit={handleAddComment} />
+              <CommentEditor
+                content={newComment}
+                files={pendingFiles}
+                error={attachError}
+                onChange={setNewComment}
+                onAttach={(picked) => { void attachFiles(picked); }}
+                onRemoveFile={removePendingFile}
+                onSubmit={handleAddComment}
+              />
               <Btn
                 variant="subtle"
                 onClick={handleAddComment}
-                disabled={isCommentBlank(newComment)}
+                disabled={isCommentBlank(newComment) && !pendingFiles.length}
                 style={UI.modal.commentSubmitButton}
               >
                 Отправить

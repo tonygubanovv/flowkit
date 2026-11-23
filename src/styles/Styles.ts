@@ -1913,6 +1913,67 @@ export const UI = {
       transition: 'background .16s ease, color .16s ease',
     } as CSSProperties,
 
+    commentFileRow: {
+      display: 'flex',
+      flexWrap: 'wrap',
+      alignItems: 'flex-start',
+      gap: 6,
+      marginTop: 6,
+    } as CSSProperties,
+
+    commentFileChip: {
+      display: 'inline-flex',
+      alignItems: 'center',
+      gap: 6,
+      maxWidth: '100%',
+      minHeight: 26,
+      padding: '3px 9px',
+      border: `1px solid ${T.border2}`,
+      borderRadius: 999,
+      background: 'var(--card-hov)',
+      color: T.text2,
+      fontSize: 11.5,
+      fontWeight: 500,
+      fontFamily,
+      textAlign: 'left',
+      cursor: 'pointer',
+      transition: 'background .16s ease, border-color .16s ease',
+    } as CSSProperties,
+
+    commentFileName: {
+      overflowWrap: 'anywhere',
+    } as CSSProperties,
+
+    commentFileSize: {
+      flexShrink: 0,
+      color: T.muted,
+      fontSize: 11,
+    } as CSSProperties,
+
+    commentFileRemove: {
+      display: 'inline-flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
+      width: 18,
+      height: 18,
+      padding: 0,
+      border: 'none',
+      borderRadius: 9,
+      background: 'transparent',
+      color: T.muted,
+      cursor: 'pointer',
+      transition: 'background .16s ease, color .16s ease',
+    } as CSSProperties,
+
+    commentFileError: {
+      marginTop: 6,
+      color: T.danger,
+      fontSize: 11.5,
+      fontWeight: 500,
+      fontFamily,
+    } as CSSProperties,
+
     commentSubmitButton: {
       height: 38,
       minHeight: 38,
