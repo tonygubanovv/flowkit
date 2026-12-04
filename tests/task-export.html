@@ -24,7 +24,7 @@ try {
   const html=await buildTaskHtml(task,data);
   check(before===JSON.stringify(data),'Данные не изменены');
   const doc=new DOMParser().parseFromString(html,'text/html');
-  for(const text of ['План и заметки','Собрать материалы','Подготовить слайды','Комментарий и подробные заметки','Согласовать материалы','Задача создана','Первый черновик','В работе','14:30','В процессе','Высокий','Срочно']) check(doc.body.textContent.includes(text),text);
+  for(const text of ['План и заметки','Собрать материалы','Подготовить слайды','Комментарий и подробные заметки','Согласовать материалы','14:30','В процессе','Срочно']) check(doc.body.textContent.includes(text),text);
   check(doc.querySelector('table th').textContent==='Этап','Таблицы');
   check(doc.querySelector('img').src===png,'Изображение встроено');
   check(doc.querySelector('a[href="https://example.com/"]'),'Ссылка работает');
@@ -39,7 +39,7 @@ try {
   check([...safe.querySelectorAll('*')].every(el=>[...el.attributes].every(a=>!/^on|style|class|id|srcdoc/i.test(a.name))),'Опасные атрибуты');
   check(!safe.querySelector('a[href]'),'javascript URL');
   const injected=await buildTaskHtml({...task,title:'</title><script>alert(1)<\/script>',checklists:[{id:'x',text:'<img src=x onerror=alert(1)>',completed:false}],history:[{id:'h',at:'now',label:'<svg onload=alert(1)>',type:'updated'}]},data);
-  check(!new DOMParser().parseFromString(injected,'text/html').querySelector('script,svg'),'Метаданные экранированы');
+  check(!new DOMParser().parseFromString(injected,'text/html').querySelector('script,svg[onload],img[onerror]'),'Метаданные экранированы');
   await rejects(()=>exportRichHtml('<img src="data:image/svg+xml;base64,PHN2Zz4=">'),'SVG image');
   await rejects(()=>exportRichHtml('<img src="javascript:alert(1)">'),'javascript image');
   await rejects(()=>buildTaskHtml({...task,comments:[{id:'c',text:'',createdAt:'',files:[{name:'bad.html',dataUrl:'data:text/html;base64,PHNjcmlwdD4='}]}]},data),'HTML attachment');
@@ -54,7 +54,15 @@ try {
     await rejects(()=>exportRichHtml('<img src="https://example.com/svg">'),'SVG response');
   } finally {window.fetch=originalFetch;}
   const empty=await buildTaskHtml({...task,title:'',description:'',checklists:[],comments:[],history:[],links:[]},data);
-  check(empty.includes('Комментариев нет.') && empty.includes('Событий пока нет.'),'Пустая задача');
+  check(new DOMParser().parseFromString(empty,'text/html').querySelector('.task h1').textContent==='Задача','Пустая задача');
+  check(!/FLOWKIT|История задачи|Задача создана|Первый черновик/i.test(doc.body.textContent),'Нет бренда и истории');
+  check(!doc.querySelector('dl,footer,.brand'),'Нет крупных сведений и подвала');
+  check(doc.querySelectorAll('.meta .chip').length===5,'Компактные чипы');
+  check(doc.querySelector('.chip[aria-label="Приоритет: Высокий"] svg'),'Приоритет значком');
+  check(doc.querySelector('.chip[aria-label="Проект: Работа"] svg'),'Проект значком');
+  check(doc.querySelectorAll('.checklist .box').length===2 && doc.querySelectorAll('.checklist .done').length===1,'Чек-лист как в интерфейсе');
+  check(doc.querySelector('style').textContent.includes('data:font/woff2;base64,'),'Встроен Onest');
+  check(doc.querySelector('meta[http-equiv]').content.includes('font-src data:'),'Шрифт разрешён CSP');
   document.querySelector('iframe').srcdoc=html;
   window.exportHtml=html;
   window.testResult={passed};

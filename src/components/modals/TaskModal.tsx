@@ -2214,7 +2214,7 @@ export function TaskModal({
         </div>
 
         {exportError && <div role="alert" style={UI.modal.commentFileError}>{exportError}</div>}
-        <div style={UI.modal.footer({ flexWrap: 'wrap', gap: 12 })}>
+        <div style={UI.modal.footer()}>
           {showConfirmClose ? (
             <><div style={UI.modal.confirmText}>Закрыть без сохранения?</div>
               <div style={UI.modal.actions(10)}><Btn variant="subtle" onClick={() => setShowConfirmClose(false)}>Назад</Btn><Btn variant="danger" onClick={() => finishWithMotion(onClose)}>Закрыть</Btn></div></>
@@ -2229,8 +2229,8 @@ export function TaskModal({
                 >
                   <Icon name="history" size={16}/>
                 </Btn>
-                <Btn variant="ghost" size="sm" className="fk-hover-subtle" onClick={handleExport} disabled={exporting} title="Экспортировать задачу в HTML" aria-label="Экспортировать задачу в HTML">
-                  <Icon name="export" size={16}/>{exporting ? 'Экспорт…' : 'Экспортировать'}
+                <Btn variant="ghost" style={UI.settings.deleteButton} className="fk-hover-subtle" onClick={handleExport} disabled={exporting} title="Экспортировать задачу в HTML" aria-label="Экспортировать задачу в HTML">
+                  <Icon name="export" size={16}/>
                 </Btn>
                 {!isNew && onDuplicate && (
                   <Btn
