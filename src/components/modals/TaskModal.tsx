@@ -1,3 +1,4 @@
+import { buildTaskHtml, taskHtmlFilename } from '../../lib/TaskHtmlExport';
 import { isDoneTask } from '../../lib/TaskDomain';
 ﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -439,6 +440,29 @@ export function TaskModal({
   const [ignoredDateStr, setIgnoredDateStr] = useState<string | null>(null);
   const [activePopover, setActivePopover] = useState<null | 'date' | 'project' | 'category' | 'priority' | 'status' | 'ai'>(null);
   const [showHistory, setShowHistory] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
+
+  const handleExport = async () => {
+    if (exporting) return;
+    setExporting(true);
+    setExportError('');
+    try {
+      const html = await buildTaskHtml(task, { projects, categories, tasks: data.tasks });
+      const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = taskHtmlFilename(task.title);
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (error) {
+      setExportError(error instanceof Error ? error.message : 'Не удалось экспортировать задачу.');
+    } finally {
+      setExporting(false);
+    }
+  };
   const [previewImage, setPreviewImage] = useState<{ src: string; alt: string } | null>(null);
   const [newChecklistText, setNewChecklistText] = useState('');
   const [showLinkPicker, setShowLinkPicker] = useState(false);
@@ -2189,7 +2213,8 @@ export function TaskModal({
           )}
         </div>
 
-        <div style={UI.modal.footer()}>
+        {exportError && <div role="alert" style={UI.modal.commentFileError}>{exportError}</div>}
+        <div style={UI.modal.footer({ flexWrap: 'wrap', gap: 12 })}>
           {showConfirmClose ? (
             <><div style={UI.modal.confirmText}>Закрыть без сохранения?</div>
               <div style={UI.modal.actions(10)}><Btn variant="subtle" onClick={() => setShowConfirmClose(false)}>Назад</Btn><Btn variant="danger" onClick={() => finishWithMotion(onClose)}>Закрыть</Btn></div></>
@@ -2203,6 +2228,9 @@ export function TaskModal({
                   title="История задачи"
                 >
                   <Icon name="history" size={16}/>
+                </Btn>
+                <Btn variant="ghost" size="sm" className="fk-hover-subtle" onClick={handleExport} disabled={exporting} title="Экспортировать задачу в HTML" aria-label="Экспортировать задачу в HTML">
+                  <Icon name="export" size={16}/>{exporting ? 'Экспорт…' : 'Экспортировать'}
                 </Btn>
                 {!isNew && onDuplicate && (
                   <Btn
