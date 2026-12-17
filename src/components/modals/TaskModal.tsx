@@ -114,6 +114,14 @@ const escapeHtml = (value: string) =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
+const CHECKLIST_ITEM_MAX_LENGTH = 120;
+
+const syncChecklistTextareaHeight = (el: HTMLTextAreaElement | null) => {
+  if (!el) return;
+  el.style.height = '22px';
+  el.style.height = `${Math.min(el.scrollHeight, 44)}px`;
+};
+
 const textToHtml = (value: string) =>
   value
     .split(/\n{2,}/)
@@ -761,7 +769,7 @@ export function TaskModal({
   const addChecklistItems = (rawText = newChecklistText) => {
     const lines = rawText
       .split(/\r?\n/)
-      .map((line) => line.replace(/^[-*]\s+/, '').trim())
+      .map((line) => line.replace(/^[-*]\s+/, '').trim().slice(0, CHECKLIST_ITEM_MAX_LENGTH))
       .filter(Boolean);
 
     if (lines.length === 0) return;
@@ -1824,8 +1832,6 @@ export function TaskModal({
                         display: 'inline-flex',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        alignSelf: 'start',
-                        marginTop: 1,
                         border: 'none',
                         borderRadius: 7,
                         background: 'transparent',
@@ -1845,8 +1851,6 @@ export function TaskModal({
                         display: 'inline-flex',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        alignSelf: 'start',
-                        marginTop: 3,
                         border: `1px solid ${item.completed ? T.accent : T.border2}`,
                         borderRadius: 7,
                         background: item.completed ? T.accent : 'transparent',
@@ -1858,9 +1862,17 @@ export function TaskModal({
                       <Icon name="check" size={14} />
                     </button>
                     <textarea
+                      ref={syncChecklistTextareaHeight}
+                      rows={1}
+                      maxLength={CHECKLIST_ITEM_MAX_LENGTH}
                       className="fk-checklist-text"
                       value={item.text}
-                      onChange={(event) => updateChecklistItem(item.id, { text: event.target.value })}
+                      onChange={(event) => {
+                        updateChecklistItem(item.id, {
+                          text: event.target.value.slice(0, CHECKLIST_ITEM_MAX_LENGTH),
+                        });
+                        syncChecklistTextareaHeight(event.currentTarget);
+                      }}
                       onKeyDown={(event) => {
                         if (event.key === 'Enter' && !event.shiftKey) {
                           event.preventDefault();
@@ -1871,9 +1883,8 @@ export function TaskModal({
                       style={{
                         width: '100%',
                         minWidth: 0,
-                        height: 22,
                         minHeight: 22,
-                        maxHeight: 22,
+                        maxHeight: 44,
                         border: 'none',
                         outline: 'none',
                         resize: 'none',
@@ -1883,8 +1894,8 @@ export function TaskModal({
                         fontSize: 13.5,
                         fontWeight: 500,
                         lineHeight: '22px',
-                        whiteSpace: 'nowrap',
-                        textOverflow: 'ellipsis',
+                        whiteSpace: 'pre-wrap',
+                        overflowWrap: 'anywhere',
                         textDecoration: item.completed ? 'line-through' : 'none',
                         opacity: item.completed ? 0.72 : 1,
                         padding: 0,
@@ -1902,8 +1913,6 @@ export function TaskModal({
                         display: 'inline-flex',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        alignSelf: 'start',
-                        marginTop: 0,
                         padding: 0,
                         border: 'none',
                         borderRadius: 7,
@@ -1923,6 +1932,7 @@ export function TaskModal({
             <div style={UI.modal.inlineForm(8)}>
               <input
                 ref={checklistInputRef}
+                maxLength={CHECKLIST_ITEM_MAX_LENGTH}
                 className="fk-checklist-input"
                 value={newChecklistText}
                 onChange={(event) => setNewChecklistText(event.target.value)}
