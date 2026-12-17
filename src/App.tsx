@@ -62,6 +62,9 @@ const SearchModal = lazy(() => import('./components/modals/SearchModal').then((m
 const TaskSuggestionModal = lazy(() =>
   import('./components/modals/TaskSuggestionModal').then((module) => ({ default: module.TaskSuggestionModal })),
 );
+const TaskImportModal = lazy(() =>
+  import('./components/modals/TaskImportModal').then((module) => ({ default: module.TaskImportModal })),
+);
 
 type TaskContextMenu = {
   x: number;
@@ -281,6 +284,7 @@ export default function App() {
   const [showDone, setShowDone] = useState(false);
   const [undoState, setUndoState] = useState<UndoState | null>(null);
   const [showTaskSuggestions, setShowTaskSuggestions] = useState(false);
+  const [showTaskImport, setShowTaskImport] = useState(false);
   const [suggestionInput, setSuggestionInput] = useState<{ prompt: string; taskIds: ID[] }>({ prompt: '', taskIds: [] });
   const [showAiChat, setShowAiChat] = useState(false);
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
@@ -788,6 +792,20 @@ export default function App() {
 
             <AiChatButton onClick={() => setShowAiChat(true)} open={showAiChat} />
 
+            {!isNotesView && !isMindMapsView && (
+              <button
+                type="button"
+                aria-label="Импорт задачи из JSON"
+                title={data.projects.length === 0 ? 'Сначала создайте проект' : 'Импорт задачи из JSON'}
+                disabled={data.projects.length === 0}
+                onClick={() => setShowTaskImport(true)}
+                style={UI.app.headerIconButton()}
+                className="fk-hover-subtle"
+              >
+                <Icon name="import" size={18} />
+              </button>
+            )}
+
             <Btn
               variant="primary"
               disabled={!isNotesView && !isMindMapsView && data.projects.length === 0}
@@ -969,6 +987,16 @@ export default function App() {
             initialContextTaskIds={suggestionInput.taskIds}
             onAccept={createTaskFromSuggestion}
             onClose={() => setShowTaskSuggestions(false)}
+            isMobile={isMobile}
+          />
+        )}
+
+        {showTaskImport && (
+          <TaskImportModal
+            data={data}
+            preferredProjectId={activeProject?.id ?? filterProjectId}
+            onImport={(tasks) => setData((current) => tasks.reduce((acc, task) => upsertTask(acc, task), current))}
+            onClose={() => setShowTaskImport(false)}
             isMobile={isMobile}
           />
         )}
